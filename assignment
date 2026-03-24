@@ -1,0 +1,223 @@
+from fastapi import FastAPI, Query, HTTPException, Response
+from pydantic import BaseModel, Field
+from typing import Optional
+
+app = FastAPI()
+
+# -----------------------------
+# DATA
+# -----------------------------
+books = [
+    {"id": 1, "title": "Python Basics", "author": "John", "genre": "Tech", "is_available": True},
+    {"id": 2, "title": "History of India", "author": "Raj", "genre": "History", "is_available": True},
+    {"id": 3, "title": "AI Guide", "author": "Smith", "genre": "Tech", "is_available": True},
+    {"id": 4, "title": "Science Book", "author": "Alice", "genre": "Science", "is_available": True},
+    {"id": 5, "title": "Fiction Story", "author": "Bob", "genre": "Fiction", "is_available": True},
+    {"id": 6, "title": "Math Book", "author": "Tom", "genre": "Science", "is_available": True}
+]
+
+borrow_records = []
+record_counter = 1
+
+# -----------------------------
+# HELPERS
+# -----------------------------
+def find_book(book_id):
+    for book in books:
+        if book["id"] == book_id:
+            return book
+    return None
+
+# -----------------------------
+# BASIC ROUTES
+# -----------------------------
+@app.get("/")
+def home():
+    return {"message": "Welcome to Library System"}
+
+@app.get("/books")
+def get_books():
+    return {"total": len(books), "books": books}
+
+@app.get("/books/{book_id}")
+def get_book(book_id: int):
+    book = find_book(book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    return book
+
+# -----------------------------
+# PYDANTIC MODEL
+# -----------------------------
+class BorrowRequest(BaseModel):
+    member_name: str = Field(..., min_length=2)
+    book_id: int = Field(..., gt=0)
+    days: int = Field(..., gt=0, le=30)
+
+# -----------------------------
+# BORROW BOOK
+# -----------------------------
+@app.post("/borrow")
+def borrow_book(req: BorrowRequest):
+    global record_counter
+
+    book = find_book(req.book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    if not book["is_available"]:
+        return {"error": "Book not available"}
+
+    book["is_available"] = False
+
+    record = {
+        "record_id": record_counter,
+        "member_name": req.member_name,
+        "book_id": req.book_id,
+        "days": req.days
+    }
+
+    borrow_records.append(record)
+    record_counter += 1
+
+    return {"message": "Book borrowed", "record": record}
+
+# -----------------------------
+# RETURN BOOK
+# -----------------------------
+@app.post("/return/{book_id}")
+def return_book(book_id: int):
+    book = find_book(book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    book["is_available"] = True
+    return {"message": "Book returned"}
+
+# -----------------------------
+# SEARCH
+# -----------------------------
+@app.get("/books/search")
+def search_books(keyword: str):
+    result = [b for b in books if keyword.lower() in b["title"].lower()]
+    return {"results": result}
+
+# -----------------------------
+# SORT
+# -----------------------------
+@app.get("/books/sort")
+def sort_books(order: str = "asc"):
+    sorted_books = sorted(books, key=lambda x: x["title"], reverse=(order=="desc"))
+    return sorted_books
+
+# -----------------------------
+# PAGINATION
+# -----------------------------
+@app.get("/books/page")
+def paginate(page: int = 1, limit: int = 2):
+    start = (page - 1) * limit
+    end = start + limit
+    return books[start:end]
+
+@app.get("/books/filter")
+def filter_books(
+    genre: Optional[str] = None,
+    author: Optional[str] = None,
+    is_available: Optional[bool] = None
+):
+    result = books
+
+    if genre is not None:
+        result = [b for b in result if b["genre"].lower() == genre.lower()]
+
+    if author is not None:
+        result = [b for b in result if b["author"].lower() == author.lower()]
+
+    if is_available is not None:
+        result = [b for b in result if b["is_available"] == is_available]
+
+    return {"count": len(result), "books": result}
+
+class NewBook(BaseModel):
+    title: str
+    author: str
+    genre: str
+
+@app.post("/books")
+def add_book(book: NewBook, response: Response):
+    new_id = len(books) + 1
+
+    new_book = {
+        "id": new_id,
+        "title": book.title,
+        "author": book.author,
+        "genre": book.genre,
+        "is_available": True
+    }
+
+    books.append(new_book)
+    response.status_code = 201
+    return new_book
+
+@app.put("/books/{book_id}")
+def update_book(
+    book_id: int,
+    genre: Optional[str] = None,
+    is_available: Optional[bool] = None
+):
+    book = find_book(book_id)
+
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    if genre is not None:
+        book["genre"] = genre
+
+    if is_available is not None:
+        book["is_available"] = is_available
+
+    return book
+
+@app.delete("/books/{book_id}")
+def delete_book(book_id: int):
+    book = find_book(book_id)
+
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    books.remove(book)
+    return {"message": "Book deleted"}
+
+@app.get("/books/search")
+def search_books(keyword: str):
+    result = [
+        b for b in books
+        if keyword.lower() in b["title"].lower()
+        or keyword.lower() in b["author"].lower()
+    ]
+
+    if not result:
+        return {"message": "No books found"}
+
+    return {"total_found": len(result), "books": result}
+
+@app.get("/books/page")
+def paginate(page: int = 1, limit: int = 2):
+    start = (page - 1) * limit
+    end = start + limit
+
+    total = len(books)
+    total_pages = (total + limit - 1) // limit
+
+    return {
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "total_pages": total_pages,
+        "books": books[start:end]
+    }
+
+@app.get("/borrow-records")
+def get_records():
+    return {"total": len(borrow_records), "records": borrow_records}
+
